@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dropbox Image Search - Fixed</title>
+  <script src="https://unpkg.com/dropbox@10.34.0/dist/Dropbox-sdk.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+           padding: 20px; background: #f8f9fa; }
+    .container { max-width: 1600px; margin: 0 auto; }
+
+    .auth-section { background: white; padding: 25px; border-radius: 12px;
+                    box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
+    .auth-section h2 { margin-bottom: 15px; color: #333; }
+    .token-status { display: inline-block; padding: 6px 12px; border-radius: 20px;
+                    font-size: 13px; font-weight: 500; margin-left: 10px; }
+    .token-status.active { background: #d4edda; color: #155724; }
+    .token-status.expired { background: #f8d7da; color: #721c24; }
+
+    .search-section { background: white; padding: 20px; border-radius: 12px;
+                      box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
+    .search-box { width: 100%; max-width: 600px; padding: 12px 16px; font-size: 16px;
+                  border: 2px solid #ddd; border-radius: 8px; transition: border 0.3s; }
+    .search-box:focus { outline: none; border-color: #0061ff; }
+
+    .btn { padding: 12px 24px; font-size: 15px; font-weight: 500; cursor: pointer;
+           border: none; border-radius: 8px; transition: all 0.3s; }
+    .btn:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+    .btn-primary { background: #0061ff; color: white; }
+    .btn-success { background: #28a745; color: white; }
+    .btn-danger { background: #dc3545; color: white; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+             gap: 15px; margin-bottom: 20px; }
+    .stat-card { background: white; padding: 20px; border-radius: 12px;
+                 box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+    .stat-card strong { display: block; font-size: 32px; color: #0061ff; margin-bottom: 5px; }
+    .stat-card span { color: #666; font-size: 14px; }
+    .stat-card .cache-badge { display: inline-block; background: #28a745; color: white;
+                              padding: 2px 8px; border-radius: 4px; font-size: 11px; margin-left: 5px; }
+
+    .progress-container { background: white; padding: 15px 20px; border-radius: 12px;
+                          box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 20px; display: none; }
+    .progress-bar { width: 100%; height: 24px; background: #e9ecef; border-radius: 12px;
+                    overflow: hidden; position: relative; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, #0061ff, #00a2ff);
+                     transition: width 0.3s ease; display: flex; align-items: center;
+                     justify-content: center; color: white; font-size: 12px; font-weight: 600; }
+    .progress-text { margin-top: 8px; font-size: 13px; color: #666; text-align: center; }
+
+    .results-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+                    gap: 16px; margin-top: 20px; }
+    .image-card { background: white; border-radius: 12px; overflow: hidden;
+                  box-shadow: 0 2px 8px rgba(0,0,0,0.1); transition: transform 0.3s, box-shadow 0.3s;
+                  position: relative; }
+    .image-card:hover { transform: translateY(-4px); box-shadow: 0 6px 20px rgba(0,0,0,0.15); }
+    .image-card img { width: 100%; height: 180px; object-fit: cover; cursor: pointer;
+                      background: #f0f0f0; }
+    .image-card .image-info { padding: 12px; }
+    .image-card .image-info .filename { font-size: 13px; font-weight: 500; color: #333;
+                                        margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis;
+                                        white-space: nowrap; }
+    .image-card .image-info .filesize { font-size: 11px; color: #999; }
+    .duplicate-badge { position: absolute; top: 8px; right: 8px; background: rgba(255,152,0,0.95);
+                       color: white; padding: 4px 10px; border-radius: 12px; font-size: 10px;
+                       font-weight: 600; text-transform: uppercase; z-index: 1; }
+    .cache-badge-img { position: absolute; top: 8px; left: 8px; background: rgba(40,167,69,0.95);
+                       color: white; padding: 4px 8px; border-radius: 12px; font-size: 9px;
+                       font-weight: 600; z-index: 1; }
+
+    .loader { border: 4px solid #f3f3f3; border-top: 4px solid #0061ff; border-radius: 50%;
+              width: 50px; height: 50px; animation: spin 1s linear infinite; margin: 40px auto; }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+    .status-message { background: #d1ecf1; color: #0c5460; padding: 12px 16px;
+                      border-radius: 8px; margin: 15px 0; border-left: 4px solid #0c5460; }
+    .status-message.error { background: #f8d7da; color: #721c24; border-left-color: #721c24; }
+    .status-message.success { background: #d4edda; color: #155724; border-left-color: #155724; }
+    .status-message.warning { background: #fff3cd; color: #856404; border-left-color: #856404; }
+
+    @media (max-width: 768px) {
+      .results-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+      .stats { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="auth-section">
+      <h2>🔐 Dropbox Authentication <span class="token-status" id="tokenStatus">Not Connected</span></h2>
+      <div id="authButtons">
+        <button class="btn btn-primary" onclick="doAuth()">Connect to Dropbox</button>
+      </div>
+      <div id="userInfo" style="display:none; margin-top:15px;">
+        <p><strong>Logged in as:</strong> <span id="userName"></span></p>
+        <p style="font-size:12px; color:#666; margin-top:5px;">
+          Last refresh: <span id="lastRefresh">Never</span> |
+          API calls today: <span id="apiCallsToday">0</span>
+        </p>
+        <button class="btn btn-danger" onclick="logout()">Logout</button>
+        <button class="btn btn-success" onclick="clearAllCache()" style="margin-left:10px">Clear Cache</button>
+      </div>
+    </div>
+
+    <div class="search-section" id="searchSection" style="display:none;">
+      <h2>🔍 Search Images</h2>
+      <input type="text" class="search-box" id="searchQuery" placeholder="Search for images..." />
+      <button class="btn btn-primary" onclick="searchImages()" style="margin-left:10px">Search</button>
+    </div>
+
+    <div class="stats" id="statsSection" style="display:none;">
+      <div class="stat-card">
+        <strong id="totalFiles">0</strong>
+        <span>Total Files <span class="cache-badge" id="cacheStatus" style="display:none">CACHED</span></span>
+      </div>
+      <div class="stat-card">
+        <strong id="duplicateCount">0</strong>
+        <span>Duplicates Found</span>
+      </div>
+      <div class="stat-card">
+        <strong id="thumbnailsCached">0</strong>
+        <span>Thumbnails Cached</span>
+      </div>
+      <div class="stat-card">
+        <strong id="apiCallsSaved">0</strong>
+        <span>API Calls Saved</span>
+      </div>
+    </div>
+
+    <div class="progress-container" id="progressContainer">
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill">0%</div>
+      </div>
+      <div class="progress-text" id="progressText">Initializing...</div>
+    </div>
+
+    <div id="statusMessage"></div>
+    <div class="results-grid" id="resultsGrid"></div>
+  </div>
+
+  <script>
+    const CLIENT_ID = 'sreb9aoysby5oin';
+    const REDIRECT_URI = window.location.origin + window.location.pathname;
+
+    let dbx = null;
+    let dbxAuth = null;
+    let db = null;
+    let accessToken = null;
+    let refreshToken = null;
+    let tokenExpiry = null;
+    let apiCallsCount = 0;
+    let isRefreshing = false; // Prevent multiple simultaneous refreshes
+    let stats = {
+      totalFiles: 0,
+      duplicates: 0,
+      thumbnailsCached: 0,
+      apiCallsSaved: 0
+    };
+
+    // ========== IndexedDB Setup ==========
+    function initIndexedDB() {
+      return new Promise((resolve, reject) => {
+        const request = indexedDB.open('DropboxCacheDB', 2);
+
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          db = request.result;
+          resolve(db);
+        };
+
+        request.onupgradeneeded = (event) => {
+          const database = event.target.result;
+
+          if (!database.objectStoreNames.contains('metadata')) {
+            database.createObjectStore('metadata', { keyPath: 'path' });
+          }
+          if (!database.objectStoreNames.contains('thumbnails')) {
+            const thumbStore = database.createObjectStore('thumbnails', { keyPath: 'path' });
+            thumbStore.createIndex('timestamp', 'timestamp', { unique: false });
+          }
+          if (!database.objectStoreNames.contains('tokens')) {
+            database.createObjectStore('tokens', { keyPath: 'id' });
+          }
+        };
+      });
+    }
+
+    // ========== Token Management ==========
+    async function saveTokens(access, refresh, expiresIn) {
+      accessToken = access;
+      refreshToken = refresh;
+      tokenExpiry = Date.now() + ((expiresIn - 300) * 1000); // 5 min buffer
+
+      localStorage.setItem('dropboxAccessToken', access);
+      localStorage.setItem('dropboxRefreshToken', refresh);
+      localStorage.setItem('dropboxTokenExpiry', tokenExpiry);
+
+      if (db) {
+        const tx = db.transaction('tokens', 'readwrite');
+        const store = tx.objectStore('tokens');
+        await store.put({
+          id: 'current',
+          accessToken: access,
+          refreshToken: refresh,
+          expiry: tokenExpiry
+        });
+      }
+
+      updateTokenStatus();
+      updateLastRefresh();
+    }
+
+    async function loadTokens() {
+      accessToken = localStorage.getItem('dropboxAccessToken');
+      refreshToken = localStorage.getItem('dropboxRefreshToken');
+      tokenExpiry = parseInt(localStorage.getItem('dropboxTokenExpiry'));
+
+      updateTokenStatus();
+      return { accessToken, refreshToken, tokenExpiry };
+    }
+
+    function updateTokenStatus() {
+      const statusEl = document.getElementById('tokenStatus');
+      const now = Date.now();
+
+      if (!accessToken) {
+        statusEl.textContent = 'Not Connected';
+        statusEl.className = 'token-status expired';
+        return false;
+      }
+
+      if (tokenExpiry && tokenExpiry < now) {
+        statusEl.textContent = 'Expired - Needs Refresh';
+        statusEl.className = 'token-status expired';
+        return false;
+      }
+
+      const minutesLeft = Math.floor((tokenExpiry - now) / 60000);
+      statusEl.textContent = `Active (${minutesLeft}m left)`;
+      statusEl.className = 'token-status active';
+      return true;
+    }
+
+    function updateLastRefresh() {
+      const now = new Date().toLocaleTimeString();
+      const el = document.getElementById('lastRefresh');
+      if (el) el.textContent = now;
+    }
+
+    function trackAPICall() {
+      apiCallsCount++;
+      const el = document.getElementById('apiCallsToday');
+      if (el) el.textContent = apiCallsCount;
+
+      const today = new Date().toDateString();
+      const stored = JSON.parse(localStorage.getItem('apiCallsLog') || '{}');
+      stored[today] = (stored[today] || 0) + 1;
+      localStorage.setItem('apiCallsLog', JSON.stringify(stored));
+    }
+
+    async function refreshAccessToken() {
+      // Prevent multiple simultaneous refresh attempts
+      if (isRefreshing) {
+        console.log('Token refresh already in progress, waiting...');
+        // Wait for current refresh to complete
+        while (isRefreshing) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        return accessToken !== null;
+      }
+
+      if (!refreshToken) {
+        console.log('No refresh token available');
+        showStatus('Session expired. Please login again.', 'error');
+        logout();
+        return false;
+      }
+
+      isRefreshing = true;
+
+      try {
+        console.log('Refreshing access token...');
+        showStatus('Refreshing session...', 'info');
+
+        const response = await fetch('https://api.dropboxapi.com/oauth2/token', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({
+            grant_type: 'refresh_token',
+            refresh_token: refreshToken,
+            client_id: CLIENT_ID
+          })
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error('Token refresh failed:', response.status, errorText);
+
+          if (response.status === 400 || response.status === 401) {
+            throw new Error('Refresh token invalid or expired. Please re-authenticate.');
+          }
+
+          throw new Error(`Token refresh failed: ${response.status}`);
+        }
+
+        const data = await response.json();
+        await saveTokens(data.access_token, refreshToken, data.expires_in);
+
+        // Reinitialize Dropbox with new token
+        dbx = new Dropbox.Dropbox({
+          accessToken: data.access_token,
+          clientId: CLIENT_ID
+        });
+
+        console.log('Token refreshed successfully');
+        showStatus('Session refreshed successfully!', 'success');
+        return true;
+      } catch (error) {
+        console.error('Token refresh error:', error);
+        showStatus('Session expired. Please login again.', 'error');
+        logout();
+        return false;
+      } finally {
+        isRefreshing = false;
+      }
+    }
+
+    function startTokenRefreshTimer() {
+      // Check token status every minute
+      setInterval(async () => {
+        if (!tokenExpiry || !refreshToken) return;
+
+        const now = Date.now();
+        const timeUntilExpiry = tokenExpiry - now;
+
+        // Auto-refresh when close to expiry
+        if (timeUntilExpiry < 2 * 60 * 1000 && timeUntilExpiry > 0) {
+          console.log('Token expiring soon, auto-refreshing...');
+          await refreshAccessToken();
+        } else if (timeUntilExpiry <= 0) {
+          console.log('Token expired, refreshing now...');
+          await refreshAccessToken();
+        }
+
+        updateTokenStatus();
+      }, 60000); // Check every minute
+    }
+
+    // ========== Auth Functions ==========
+    async function doAuth() {
+      try {
+        dbxAuth = new Dropbox.DropboxAuth({ clientId: CLIENT_ID });
+        const authUrl = await dbxAuth.getAuthenticationUrl(
+          REDIRECT_URI,
+          undefined,
+          'code',
+          'offline',
+          undefined,
+          undefined,
+          true
+        );
+        sessionStorage.setItem('codeVerifier', dbxAuth.getCodeVerifier());
+        window.location.href = authUrl;
+      } catch (error) {
+        console.error('Auth initialization error:', error);
+        showStatus('Failed to start authentication. Please try again.', 'error');
+      }
+    }
+
+    async function getCodeFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('code');
+    }
+
+    async function initializeDropbox() {
+      const code = await getCodeFromUrl();
+
+      if (code) {
+        dbxAuth = new Dropbox.DropboxAuth({ clientId: CLIENT_ID });
+        dbxAuth.setCodeVerifier(sessionStorage.getItem('codeVerifier'));
+
+        try {
+          const response = await dbxAuth.getAccessTokenFromCode(REDIRECT_URI, code);
+          await saveTokens(
+            response.result.access_token,
+            response.result.refresh_token,
+            response.result.expires_in
+          );
+
+          window.history.replaceState({}, document.title, REDIRECT_URI);
+        } catch (error) {
+          console.error('Auth error:', error);
+          showStatus('Authentication failed. Please try again.', 'error');
+          return;
+        }
+      } else {
+        await loadTokens();
+      }
+
+      if (accessToken) {
+        // Check if token expired
+        if (tokenExpiry && tokenExpiry < Date.now()) {
+          console.log('Token expired on load, refreshing...');
+          const refreshed = await refreshAccessToken();
+          if (!refreshed) return;
+        }
+
+        dbx = new Dropbox.Dropbox({ accessToken, clientId: CLIENT_ID });
+
+        try {
+          const response = await dbx.usersGetCurrentAccount();
+          trackAPICall();
+
+          document.getElementById('userName').textContent = response.result.name.display_name;
+          document.getElementById('authButtons').style.display = 'none';
+          document.getElementById('userInfo').style.display = 'block';
+          document.getElementById('searchSection').style.display = 'block';
+          document.getElementById('statsSection').style.display = 'grid';
+
+          // Load today's API call count
+          const today = new Date().toDateString();
+          const stored = JSON.parse(localStorage.getItem('apiCallsLog') || '{}');
+          apiCallsCount = stored[today] || 0;
+          document.getElementById('apiCallsToday').textContent = apiCallsCount;
+
+          updateCacheStats();
+          startTokenRefreshTimer();
+        } catch (error) {
+          console.error('Failed to get user account:', error);
+          if (error.status === 401) {
+            await refreshAccessToken();
+          } else {
+            showStatus('Failed to connect. Please try logging in again.', 'error');
+          }
+        }
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem('dropboxAccessToken');
+      localStorage.removeItem('dropboxRefreshToken');
+      localStorage.removeItem('dropboxTokenExpiry');
+      accessToken = null;
+      refreshToken = null;
+      tokenExpiry = null;
+      dbx = null;
+
+      document.getElementById('authButtons').style.display = 'block';
+      document.getElementById('userInfo').style.display = 'none';
+      document.getElementById('searchSection').style.display = 'none';
+      document.getElementById('statsSection').style.display = 'none';
+      document.getElementById('resultsGrid').innerHTML = '';
+
+      updateTokenStatus();
+    }
+
+    // ========== Cache Functions ==========
+    async function getCachedMetadata(query) {
+      if (!db) return null;
+
+      try {
+        const tx = db.transaction('metadata', 'readonly');
+        const store = tx.objectStore('metadata');
+        const request = store.get(query);
+
+        return new Promise((resolve) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => resolve(null);
+        });
+      } catch (error) {
+        return null;
+      }
+    }
+
+    async function cacheMetadata(query, entries) {
+      if (!db) return;
+
+      try {
+        const tx = db.transaction('metadata', 'readwrite');
+        const store = tx.objectStore('metadata');
+        await store.put({
+          path: query,
+          entries: entries,
+          timestamp: Date.now()
+        });
+      } catch (error) {
+        console.error('Cache metadata error:', error);
+      }
+    }
+
+    async function getCachedThumbnail(path) {
+      if (!db) return null;
+
+      try {
+        const tx = db.transaction('thumbnails', 'readonly');
+        const store = tx.objectStore('thumbnails');
+        const request = store.get(path);
+
+        return new Promise((resolve) => {
+          request.onsuccess = () => {
+            const result = request.result;
+            if (result) {
+              stats.apiCallsSaved++;
+              updateStats();
+            }
+            resolve(result ? result.data : null);
+          };
+          request.onerror = () => resolve(null);
+        });
+      } catch (error) {
+        return null;
+      }
+    }
+
+    async function cacheThumbnail(path, data) {
+      if (!db) return;
+
+      try {
+        const tx = db.transaction('thumbnails', 'readwrite');
+        const store = tx.objectStore('thumbnails');
+        await store.put({
+          path: path,
+          data: data,
+          timestamp: Date.now()
+        });
+        stats.thumbnailsCached++;
+        updateStats();
+      } catch (error) {
+        console.error('Cache thumbnail error:', error);
+      }
+    }
+
+    async function updateCacheStats() {
+      if (!db) return;
+
+      try {
+        const tx = db.transaction('thumbnails', 'readonly');
+        const store = tx.objectStore('thumbnails');
+        const countRequest = store.count();
+
+        countRequest.onsuccess = () => {
+          stats.thumbnailsCached = countRequest.result;
+          updateStats();
+        };
+      } catch (error) {
+        console.error('Update cache stats error:', error);
+      }
+    }
+
+    async function clearAllCache() {
+      if (!db) return;
+
+      if (!confirm('Clear all cached data? This will remove thumbnails and metadata.')) return;
+
+      try {
+        const tx = db.transaction(['metadata', 'thumbnails'], 'readwrite');
+        await tx.objectStore('metadata').clear();
+        await tx.objectStore('thumbnails').clear();
+
+        stats.thumbnailsCached = 0;
+        stats.apiCallsSaved = 0;
+        updateStats();
+
+        showStatus('Cache cleared successfully!', 'success');
+      } catch (error) {
+        console.error('Clear cache error:', error);
+        showStatus('Failed to clear cache', 'error');
+      }
+    }
+
+    // ========== API Call Wrapper with Better Error Handling ==========
+    async function ensureValidToken() {
+      if (!tokenExpiry || tokenExpiry < Date.now()) {
+        console.log('Token expired or about to expire, refreshing...');
+        return await refreshAccessToken();
+      }
+      return true;
+    }
+
+    async function apiCallWithRetry(apiFunc, funcName = 'API', maxRetries = 3) {
+      let lastError = null;
+
+      for (let attempt = 0; attempt < maxRetries; attempt++) {
+        try {
+          // Ensure token is valid before each attempt
+          const tokenValid = await ensureValidToken();
+          if (!tokenValid) {
+            throw new Error('Failed to obtain valid token');
+          }
+
+          // Execute the API call
+          const result = await apiFunc();
+          trackAPICall();
+
+          if (attempt > 0) {
+            console.log(`${funcName} succeeded on attempt ${attempt + 1}`);
+          }
+
+          return result;
+
+        } catch (error) {
+          lastError = error;
+          console.error(`${funcName} failed (attempt ${attempt + 1}/${maxRetries}):`, error);
+
+          // Handle 401 - Unauthorized (token issue)
+          if (error.status === 401) {
+            console.log('Got 401, attempting token refresh...');
+            const refreshed = await refreshAccessToken();
+            if (!refreshed && attempt === maxRetries - 1) {
+              throw new Error('Authentication failed. Please login again.');
+            }
+            continue;
+          }
+
+          // Handle 429 - Rate limit
+          if (error.status === 429) {
+            const retryAfter = parseInt(error.headers?.['retry-after']) || (2 ** attempt);
+            console.log(`Rate limited, waiting ${retryAfter}s before retry...`);
+            showStatus(`Rate limited. Waiting ${retryAfter}s...`, 'warning');
+            await new Promise(resolve => setTimeout(resolve, retryAfter * 1000));
+            continue;
+          }
+
+          // Handle network errors
+          if (error.message && (
+              error.message.includes('Failed to fetch') ||
+              error.message.includes('NetworkError') ||
+              error.message.includes('ERR_INTERNET_DISCONNECTED')
+          )) {
+            if (attempt < maxRetries - 1) {
+              const waitTime = Math.min(2 ** attempt, 8);
+              console.log(`Network error, retrying in ${waitTime}s...`);
+              showStatus(`Network error. Retrying in ${waitTime}s...`, 'warning');
+              await new Promise(resolve => setTimeout(resolve, waitTime * 1000));
+              continue;
+            }
+            throw new Error('Network connection failed. Please check your internet connection.');
+          }
+
+          // Handle 409 - Conflict (path not found, etc)
+          if (error.status === 409) {
+            throw new Error('File or path not found');
+          }
+
+          // For other errors, don't retry
+          if (attempt < maxRetries - 1) {
+            const waitTime = 1;
+            await new Promise(resolve => setTimeout(resolve, waitTime * 1000));
+            continue;
+          }
+
+          throw error;
+        }
+      }
+
+      // If we get here, all retries failed
+      throw lastError || new Error(`${funcName} failed after ${maxRetries} attempts`);
+    }
+
+    // ========== Search & Display ==========
+    async function searchImages() {
+      const query = document.getElementById('searchQuery').value.trim();
+      if (!query) {
+        showStatus('Please enter a search query', 'error');
+        return;
+      }
+
+      document.getElementById('resultsGrid').innerHTML = '';
+      document.getElementById('progressContainer').style.display = 'block';
+      updateProgress(0, 'Searching...');
+
+      stats.totalFiles = 0;
+      stats.duplicates = 0;
+      updateStats();
+
+      try {
+        // Check cache first
+        const cached = await getCachedMetadata(query);
+        if (cached && (Date.now() - cached.timestamp < 3600000)) {
+          showStatus(`Loaded from cache (${new Date(cached.timestamp).toLocaleTimeString()})`, 'success');
+          document.getElementById('cacheStatus').style.display = 'inline-block';
+          await processSearchResults(cached.entries);
+          return;
+        }
+
+        document.getElementById('cacheStatus').style.display = 'none';
+        const allMatches = [];
+        let hasMore = true;
+        let cursor = null;
+
+        while (hasMore) {
+          const options = {
+            query: query,
+            options: {
+              path: '',
+              max_results: 1000,
+              file_categories: [{ '.tag': 'image' }]
+            }
+          };
+
+          if (cursor) {
+            const continueResponse = await apiCallWithRetry(
+              () => dbx.filesSearchContinueV2({ cursor }),
+              'filesSearchContinueV2'
+            );
+            allMatches.push(...continueResponse.result.matches);
+            hasMore = continueResponse.result.has_more;
+            cursor = continueResponse.result.cursor;
+          } else {
+            const response = await apiCallWithRetry(
+              () => dbx.filesSearchV2(options),
+              'filesSearchV2'
+            );
+            allMatches.push(...response.result.matches);
+            hasMore = response.result.has_more;
+            cursor = response.result.cursor;
+          }
+
+          stats.totalFiles = allMatches.length;
+          updateStats();
+          updateProgress(Math.min(90, (allMatches.length / 100) * 50), `Found ${allMatches.length} files...`);
+        }
+
+        await cacheMetadata(query, allMatches);
+        await processSearchResults(allMatches);
+
+      } catch (error) {
+        console.error('Search error:', error);
+        const errorMsg = error.message || error.error_summary || 'Unknown error';
+        showStatus(`Search failed: ${errorMsg}`, 'error');
+      } finally {
+        document.getElementById('progressContainer').style.display = 'none';
+      }
+    }
+
+    async function processSearchResults(matches) {
+      const fileMap = new Map();
+      const duplicates = new Set();
+
+      matches.forEach(match => {
+        if (match.metadata.metadata['.tag'] === 'file') {
+          const file = match.metadata.metadata;
+          const key = `${file.name}_${file.size}`;
+
+          if (fileMap.has(key)) {
+            duplicates.add(file.path_lower);
+            duplicates.add(fileMap.get(key));
+          } else {
+            fileMap.set(key, file.path_lower);
+          }
+        }
+      });
+
+      stats.duplicates = duplicates.size;
+      updateStats();
+
+      updateProgress(95, 'Loading thumbnails...');
+
+      await loadThumbnailsBatch(matches, duplicates);
+
+      showStatus(`Found ${stats.totalFiles} files (${stats.duplicates} duplicates)`, 'success');
+    }
+
+    async function loadThumbnailsBatch(matches, duplicates) {
+      const grid = document.getElementById('resultsGrid');
+      const batchSize = 25;
+      const imagePaths = matches
+        .filter(m => m.metadata.metadata['.tag'] === 'file')
+        .map(m => m.metadata.metadata);
+
+      for (let i = 0; i < imagePaths.length; i += batchSize) {
+        const batch = imagePaths.slice(i, i + batchSize);
+        updateProgress(95 + (i / imagePaths.length * 5), `Loading thumbnails ${i}/${imagePaths.length}...`);
+
+        const cachedPromises = batch.map(file => getCachedThumbnail(file.path_lower));
+        const cachedResults = await Promise.all(cachedPromises);
+
+        const uncachedFiles = [];
+        const uncachedIndices = [];
+
+        cachedResults.forEach((cached, idx) => {
+          if (!cached) {
+            uncachedFiles.push(batch[idx]);
+            uncachedIndices.push(idx);
+          }
+        });
+
+        if (uncachedFiles.length > 0) {
+          try {
+            const entries = uncachedFiles.map(file => ({
+              path: file.path_lower,
+              format: { '.tag': 'jpeg' },
+              size: { '.tag': 'w128h128' }
+            }));
+
+            const response = await apiCallWithRetry(
+              () => dbx.filesGetThumbnailBatch({ entries }),
+              'filesGetThumbnailBatch'
+            );
+
+            for (const entry of response.result.entries) {
+              if (entry['.tag'] === 'success') {
+                const idx = uncachedFiles.findIndex(f => f.path_lower === entry.metadata.path_lower);
+                if (idx !== -1) {
+                  const originalIdx = uncachedIndices[idx];
+                  cachedResults[originalIdx] = entry.thumbnail;
+                  await cacheThumbnail(entry.metadata.path_lower, entry.thumbnail);
+                }
+              }
+            }
+          } catch (error) {
+            console.error('Batch thumbnail error:', error);
+          }
+        }
+
+        batch.forEach((file, idx) => {
+          const thumbnail = cachedResults[idx];
+          if (thumbnail) {
+            const card = createImageCard(file, thumbnail, duplicates.has(file.path_lower), cachedResults[idx] && uncachedIndices.indexOf(idx) === -1);
+            grid.appendChild(card);
+          }
+        });
+      }
+    }
+
+    function createImageCard(file, thumbnailData, isDuplicate, isCached) {
+      const card = document.createElement('div');
+      card.className = 'image-card';
+
+      const img = document.createElement('img');
+      img.src = 'data:image/jpeg;base64,' + thumbnailData;
+      img.alt = file.name;
+      img.onclick = () => openFile(file.path_lower);
+
+      if (isDuplicate) {
+        const badge = document.createElement('div');
+        badge.className = 'duplicate-badge';
+        badge.textContent = 'DUPLICATE';
+        card.appendChild(badge);
+      }
+
+      if (isCached) {
+        const cacheBadge = document.createElement('div');
+        cacheBadge.className = 'cache-badge-img';
+        cacheBadge.textContent = 'CACHED';
+        card.appendChild(cacheBadge);
+      }
+
+      const info = document.createElement('div');
+      info.className = 'image-info';
+      info.innerHTML = `
+        <div class="filename" title="${file.name}">${file.name}</div>
+        <div class="filesize">${formatFileSize(file.size)}</div>
+      `;
+
+      card.appendChild(img);
+      card.appendChild(info);
+
+      return card;
+    }
+
+    async function openFile(path) {
+      try {
+        showStatus('Generating download link...', 'info');
+
+        // Ensure we have a valid token before getting temporary link
+        const tokenValid = await ensureValidToken();
+        if (!tokenValid) {
+          showStatus('Session expired. Please refresh the page and login again.', 'error');
+          return;
+        }
+
+        // Get temporary link with proper retry logic
+        const response = await apiCallWithRetry(
+          () => dbx.filesGetTemporaryLink({ path }),
+          'filesGetTemporaryLink'
+        );
+
+        if (response && response.result && response.result.link) {
+          window.open(response.result.link, '_blank');
+          showStatus('Download started!', 'success');
+        } else {
+          throw new Error('Invalid response from Dropbox API');
+        }
+
+      } catch (error) {
+        console.error('Open file error:', error);
+        const errorMsg = error.message || error.error_summary || 'Unknown error';
+        showStatus(`Failed to open file: ${errorMsg}`, 'error');
+
+        // If it's a 401 error, suggest re-login
+        if (error.status === 401) {
+          showStatus('Session expired. Please logout and login again.', 'error');
+        }
+      }
+    }
+
+    // ========== UI Helpers ==========
+    function showStatus(message, type = 'info') {
+      const statusDiv = document.getElementById('statusMessage');
+      statusDiv.innerHTML = `<div class="status-message ${type}">${message}</div>`;
+      setTimeout(() => {
+        if (statusDiv.innerHTML.includes(message)) {
+          statusDiv.innerHTML = '';
+        }
+      }, 5000);
+    }
+
+    function updateProgress(percent, text) {
+      const fill = document.getElementById('progressFill');
+      const textEl = document.getElementById('progressText');
+      fill.style.width = percent + '%';
+      fill.textContent = Math.round(percent) + '%';
+      textEl.textContent = text;
+    }
+
+    function updateStats() {
+      document.getElementById('totalFiles').textContent = stats.totalFiles.toLocaleString();
+      document.getElementById('duplicateCount').textContent = stats.duplicates.toLocaleString();
+      document.getElementById('thumbnailsCached').textContent = stats.thumbnailsCached.toLocaleString();
+      document.getElementById('apiCallsSaved').textContent = stats.apiCallsSaved.toLocaleString();
+    }
+
+    function formatFileSize(bytes) {
+      if (bytes === 0) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
+    }
+
+    // ========== Initialize ==========
+    window.onload = async () => {
+      try {
+        await initIndexedDB();
+        await initializeDropbox();
+      } catch (error) {
+        console.error('Initialization error:', error);
+        showStatus('Failed to initialize application. Please refresh the page.', 'error');
+      }
+    };
+  </script>
+</body>
+</html>
